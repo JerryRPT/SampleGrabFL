@@ -1,6 +1,6 @@
 [Setup]
 AppName=SampleGrab
-AppVersion=1.0.4
+AppVersion=1.0.5
 AppPublisher=jerryrpt
 DefaultDirName={commonappdata}\jerryrpt\SampleGrab
 DefaultGroupName=SampleGrab

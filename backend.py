@@ -3,7 +3,9 @@ import math
 import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 import time
 import warnings
 from urllib.parse import parse_qs, urlparse
@@ -316,6 +318,70 @@ def save_history(result_data):
         pass
 
 
+def download_best_audio(url, output_template, progress_hook, yt_dlp):
+    """Keep yt-dlp's best available source stream without transcoding it."""
+    ydl_opts = {
+        "format": "bestaudio/best",
+        "outtmpl": output_template,
+        "restrictfilenames": True,
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "source_address": "0.0.0.0",
+        "retries": 3,
+        "fragment_retries": 3,
+        "extractor_retries": 3,
+        "file_access_retries": 3,
+        "progress_hooks": [progress_hook],
+    }
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(url, download=True)
+        downloads = info.get("requested_downloads") or []
+        filename = (downloads[0].get("filepath") if downloads else None)
+        filename = filename or info.get("filepath") or ydl.prepare_filename(info)
+
+    if not os.path.isfile(filename):
+        raise FileNotFoundError("The downloaded source audio file could not be found.")
+    return filename
+
+
+def prepare_fl_audio(source_file):
+    """Decode to float PCM for JUCE/FL, preserving rate, channels and headroom.
+
+    The original compressed stream stays untouched. WAV is a compatibility copy,
+    not another lossy encode, and avoids requiring Opus/AAC support in the host.
+    """
+    audio_file = os.path.splitext(source_file)[0] + "_FL.wav"
+    with tempfile.NamedTemporaryFile(
+        prefix=".samplegrab_", suffix=".wav", dir=os.path.dirname(os.path.abspath(source_file)), delete=False
+    ) as handle:
+        temporary_file = handle.name
+
+    try:
+        completed = subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                "-i", source_file, "-map", "0:a:0", "-vn", "-c:a", "pcm_f32le",
+                temporary_file,
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if completed.returncode != 0:
+            raise RuntimeError(f"FFmpeg could not decode the source audio: {completed.stderr.strip()}")
+        if os.path.getsize(temporary_file) <= 44:
+            raise RuntimeError("FFmpeg produced an empty audio file.")
+        os.replace(temporary_file, audio_file)
+    finally:
+        if os.path.exists(temporary_file):
+            os.remove(temporary_file)
+
+    return audio_file
+
+
 def main():
     if len(sys.argv) < 3:
         print(json.dumps({"error": "Usage: python backend.py <url> <output_dir>"}))
@@ -367,43 +433,23 @@ def main():
             print(json.dumps({"progress": 100.0, "status": "Processing audio..."}), flush=True)
 
     audio_file = None
+    source_file = None
 
     if os.path.isfile(url):
         print(json.dumps({"status": "Local file detected. Skipping download..."}), flush=True)
         audio_file = url
     else:
         try:
-            ydl_opts = {
-                "format": "bestaudio/best",
-                "postprocessors": [
-                    {
-                        "key": "FFmpegExtractAudio",
-                        "preferredcodec": "flac",
-                    }
-                ],
-                "outtmpl": output_template,
-                "restrictfilenames": True,
-                "quiet": True,
-                "no_warnings": True,
-                "noplaylist": True,
-                "source_address": "0.0.0.0",
-                "retries": 3,
-                "fragment_retries": 3,
-                "extractor_retries": 3,
-                "file_access_retries": 3,
-                "progress_hooks": [my_hook],
-            }
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(url, download=True)
-                filename = ydl.prepare_filename(info)
-                audio_file = os.path.splitext(filename)[0] + ".flac"
+            os.makedirs(out_dir, exist_ok=True)
+            source_file = download_best_audio(url, output_template, my_hook, yt_dlp)
+            print(json.dumps({"status": "Preparing audio for FL Studio..."}), flush=True)
+            audio_file = prepare_fl_audio(source_file)
+        except FileNotFoundError as exc:
+            emit_error("output_missing", str(exc))
+            return
         except Exception as exc:
             code, message = friendly_download_error(exc)
             emit_error(code, message, str(exc))
-            return
-
-        if not os.path.exists(audio_file):
-            emit_error("output_missing", "The download finished, but the converted audio file could not be found.")
             return
 
     print(json.dumps({"status": "Analyzing BPM and Key..."}), flush=True)
@@ -436,6 +482,7 @@ def main():
 
         result_data = {
             "file": audio_file,
+            "source_file": source_file or audio_file,
             "bpm": round(bpm, 2),
             "key": key_data["display_key"],
             "primary_key": key_data["primary_key"],

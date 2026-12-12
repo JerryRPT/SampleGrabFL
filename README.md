@@ -6,6 +6,7 @@ No more sketchy MP3 converter sites or digging through your downloads folder.
 
 ## Features
 - **URL to DAW:** Paste a YouTube link, click download, and drag the audio right into your playlist.
+- **Best available source audio:** Keeps yt-dlp's `bestaudio/best` download in its original format (such as Opus/WebM or AAC/M4A), without transcoding it. A separate `_FL.wav` copy is decoded to 32-bit float PCM for plugin preview, analysis, and FL Studio drag-and-drop, preserving the source sample rate and channels without additional lossy compression. Both files stay in your Music/SampleGrab folder; history and projects use the WAV copy. This preserves the available source quality; it does not restore quality already lost on YouTube.
 - **Auto BPM & Key Detection:** Automatically detects tempo and both Major/Relative Minor keys.
 - **Zero weird dependencies:** The Windows installer handles all the python/ffmpeg stuff under the hood so you don't have to.
 

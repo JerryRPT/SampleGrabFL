@@ -41,6 +41,12 @@ if exist "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" (
 if exist "C:\Program Files\Inno Setup 6\ISCC.exe" (
     set "ISCC=C:\Program Files\Inno Setup 6\ISCC.exe"
 )
+if exist "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" (
+    set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
+)
+if defined ISCC_PATH if exist "%ISCC_PATH%" (
+    set "ISCC=%ISCC_PATH%"
+)
 
 if not defined ISCC (
     echo.
